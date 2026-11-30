@@ -8,7 +8,8 @@
     "dev:all": "concurrently -n web,api -c cyan,magenta \"vite\" \"npm:server\"",
     "server": "tsx watch server/src/index.ts",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "feishu:token": "node scripts/refresh-feishu-token.mjs"
   },
   "dependencies": {
     "dotenv": "^17.4.2",

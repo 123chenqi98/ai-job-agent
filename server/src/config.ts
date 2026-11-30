@@ -38,6 +38,17 @@ export const config = {
     model: process.env.ARK_MODEL || '',
     baseUrl: normalizeBaseUrl(process.env.ARK_BASE_URL || 'ark.cn-beijing.volces.com'),
   },
+  // 飞书 token 中继（可选）：生产云 IP 直连飞书 token 接口被风控时，
+  // 配置 FEISHU_TOKEN_RELAY_URL 改为经 Cloudflare Worker 代取 token；留空则直连（本地开发）。
+  // RELAY_SECRET 为中继接口的 Bearer 校验密钥，需与 Worker 端一致。
+  feishuRelay: {
+    url: process.env.FEISHU_TOKEN_RELAY_URL ? normalizeBaseUrl(process.env.FEISHU_TOKEN_RELAY_URL) : '',
+    secret: process.env.FEISHU_RELAY_SECRET || '',
+  },
+  // 外部刷新的 token 文件（可选）：云 IP 取 token 被风控时，由本机脚本
+  // scripts/refresh-feishu-token.mjs 在住宅网络取到 token 后推送到该文件，
+  // getTenantAccessToken() 优先读取；文件缺失或过期则静默回退到中继/直连。
+  feishuTokenFile: process.env.FEISHU_TOKEN_FILE || path.join(serverDir, 'data', 'feishu-token.json'),
   // 账号会话：AUTH_SECRET 用于对登录 Cookie（aj_session）做 HMAC 签名
   // OWNER_USER_ID 指定站长账号：仅该 uid 可访问 /api/admin/*（留空则管理接口全部关闭）
   auth: {
