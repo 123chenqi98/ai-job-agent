@@ -12,6 +12,7 @@ import {
   searchRecords,
 } from './feishu/bitable.js'
 import { mapBoardRecords } from './boards/mapper.js'
+import { syncApplicationToBoard, type BoardSyncInput } from './feishu/boardWriter.js'
 import {
   beijingTodayDay,
   buildDeadlinePrefilter,
@@ -826,6 +827,43 @@ app.get('/api/board', async (_req, res) => {
   }
 })
 
+// 站长专用：把一条投递记录按看板表字段格式写入飞书「实习面经看板」
+// 本地 sqlite 保存成功后由前端调用；失败不影响本地记录，仅回传原因
+app.post(
+  '/api/board/sync',
+  requireUser(authSecret),
+  requireOwner,
+  async (req, res) => {
+    const body = req.body ?? {}
+    const company = typeof body.company === 'string' ? body.company.trim() : ''
+    const jobTitle = typeof body.job_title === 'string' ? body.job_title.trim() : ''
+    if (!company || !jobTitle) {
+      res.status(400).json({ error: 'bad_request', msg: '公司名称与岗位名称不能为空。' })
+      return
+    }
+    const textOrNull = (v: unknown): string | null =>
+      typeof v === 'string' && v.trim() ? v.trim() : null
+    const input: BoardSyncInput = {
+      company,
+      job_title: jobTitle,
+      job_url: textOrNull(body.job_url) ?? undefined,
+      note: textOrNull(body.note) ?? undefined,
+      city: textOrNull(body.city),
+      industry: textOrNull(body.industry),
+      recruit_type: textOrNull(body.recruit_type),
+      company_nature: textOrNull(body.company_nature),
+      target: textOrNull(body.target),
+      degree: textOrNull(body.degree),
+    }
+    try {
+      const result = await syncApplicationToBoard(input)
+      res.json(result)
+    } catch (error) {
+      handleFeishuError(error, res)
+    }
+  },
+)
+
 // 只读：27届网申总表 → 岗位池分页查询
 // 关键词 / 届别 / 学历 / 城市 / 企业性质 / 招聘类型直接走飞书 filter；
 // 名企大厂因飞书不支持 AND 套 OR，改为「其他条件拉候选 + 公司名单内存过滤 + 内存分页」
@@ -946,12 +984,17 @@ app.get('/api/jobs/meta', async (_req, res) => {
 
 function handleFeishuError(error: unknown, res: express.Response): void {
   if (error instanceof FeishuApiError) {
-    // 99991672：应用缺少对应 API 权限；131006：文档未授权给应用
-    const status = error.code === 99991672 || error.code === 131006 ? 403 : 502
+    // 99991672：应用缺少对应 API 权限；131006：文档未授权给应用；91403：无写入权限（Forbidden）
+    const noPermission = error.code === 99991672 || error.code === 131006 || error.code === 91403
+    const status = noPermission ? 403 : 502
+    const msg =
+      error.code === 91403
+        ? '飞书应用暂无该多维表格的编辑权限，请在开发者后台开通 bitable:app 权限并把应用加为文档可编辑协作者。'
+        : error.message
     res.status(status).json({
       error: 'feishu_api_error',
       code: error.code,
-      msg: error.message,
+      msg,
     })
     return
   }

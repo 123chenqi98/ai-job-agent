@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useAccount } from '@/auth/AuthProvider'
 import {
   createApplication,
+  syncToBoard,
   updateApplication,
 } from '@/data/applications'
 import type {
   UserApplication,
   UserApplicationStatus,
 } from '@/types'
+import type { FeishuJobItem } from '@/types/feishu'
 import { splitJobTitles } from './splitJobs'
 import styles from './ApplicationFormModal.module.css'
 
@@ -25,6 +28,8 @@ interface ApplicationFormModalProps {
     job_title: string
     job_url?: string
   }
+  /** 岗位池行的完整元信息，用于同步飞书看板时填充多选字段 */
+  jobMeta?: FeishuJobItem | null
   /** 该公司在岗位池行中的可选岗位列表（已拆分）；不传则按编辑值兜底 */
   jobOptions?: string[]
   /** 编辑模式下传入已有记录 */
@@ -32,6 +37,12 @@ interface ApplicationFormModalProps {
   onClose: () => void
   onSaved: (record: UserApplication) => void
 }
+
+// 飞书同步状态：syncing 进行中 / done 已出结果（ok 区分成功与失败）
+type SyncState =
+  | { phase: 'syncing' }
+  | { phase: 'done'; ok: boolean; title: string; detail?: string }
+  | null
 
 /* 可搜索下拉单选：岗位较多时可输入关键词过滤，必须选定一个才能保存 */
 function JobSelect({
@@ -118,11 +129,13 @@ function JobSelect({
 
 export default function ApplicationFormModal({
   defaultValues,
+  jobMeta,
   jobOptions,
   editing,
   onClose,
   onSaved,
 }: ApplicationFormModalProps) {
+  const { isOwner } = useAccount()
   const [company, setCompany] = useState(editing?.company ?? defaultValues?.company ?? '')
   const [jobTitle, setJobTitle] = useState(editing?.job_title ?? '')
   const [jobUrl, setJobUrl] = useState(editing?.job_url ?? defaultValues?.job_url ?? '')
@@ -130,6 +143,11 @@ export default function ApplicationFormModal({
   const [note, setNote] = useState(editing?.note ?? '')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [syncState, setSyncState] = useState<SyncState>(null)
+  const [savedRecord, setSavedRecord] = useState<UserApplication | null>(null)
+
+  // 仅站长「新建」场景自动同步飞书；编辑记录与非站长不触发
+  const autoSync = !editing && isOwner
 
   // 下拉选项：优先用表格行传入的岗位列表；编辑模式下保证当前岗位在选项中
   const options = useMemo(() => {
@@ -171,7 +189,55 @@ export default function ApplicationFormModal({
       const record = editing
         ? await updateApplication(editing.id, payload)
         : await createApplication(payload)
-      onSaved(record)
+
+      // 非站长或编辑模式：保持原行为，直接关闭并刷新列表
+      if (!autoSync) {
+        onSaved(record)
+        return
+      }
+
+      // 站长新建：本地已落库，再自动同步飞书看板；同步失败不回滚本地记录
+      setSavedRecord(record)
+      setSyncState({ phase: 'syncing' })
+      try {
+        const result = await syncToBoard({
+          company: record.company,
+          job_title: record.job_title,
+          job_url: record.job_url,
+          note: record.note,
+          city: jobMeta?.city ?? null,
+          industry: jobMeta?.industry ?? null,
+          recruit_type: jobMeta?.recruit_type ?? null,
+          company_nature: jobMeta?.company_nature ?? null,
+          target: jobMeta?.target ?? null,
+          degree: jobMeta?.degree ?? null,
+        })
+        if (result.status === 'duplicate') {
+          setSyncState({
+            phase: 'done',
+            ok: true,
+            title: '飞书看板已存在该公司 + 岗位的记录，未重复写入。',
+          })
+        } else {
+          setSyncState({
+            phase: 'done',
+            ok: true,
+            title: '已同步到飞书「实习面经看板」，状态为「已投递/待筛选」。',
+            detail:
+              result.skipped_fields.length > 0
+                ? `以下字段因看板无对应选项未填写：${result.skipped_fields.join('、')}`
+                : undefined,
+          })
+        }
+      } catch (syncErr) {
+        const msg = syncErr instanceof Error ? syncErr.message : '同步失败，请稍后重试。'
+        setSyncState({
+          phase: 'done',
+          ok: false,
+          title: '本地投递已保存，但飞书同步失败。',
+          detail: msg,
+        })
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败，请重试。')
     } finally {
@@ -240,19 +306,49 @@ export default function ApplicationFormModal({
             />
           </label>
           {error ? <div className={styles.error}>{error}</div> : null}
-          <div className={styles.actions}>
-            <button type="button" className={styles.cancelBtn} onClick={onClose}>
-              取消
-            </button>
-            <button
-              type="submit"
-              className={styles.submitBtn}
-              disabled={submitting || !jobTitle}
-              title={!jobTitle ? '请先选择岗位' : undefined}
-            >
-              {submitting ? '保存中…' : editing ? '保存修改' : '保存投递'}
-            </button>
-          </div>
+          {syncState?.phase === 'syncing' ? (
+            <div className={`${styles.notice} ${styles.noticeOk}`}>正在同步到飞书「实习面经看板」…</div>
+          ) : null}
+          {syncState?.phase === 'done' ? (
+            <div className={`${styles.notice} ${syncState.ok ? styles.noticeOk : styles.noticeWarn}`}>
+              <div>{syncState.title}</div>
+              {syncState.detail ? <div className={styles.noticeDetail}>{syncState.detail}</div> : null}
+            </div>
+          ) : null}
+          {syncState?.phase === 'done' ? (
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.submitBtn}
+                onClick={() => savedRecord && onSaved(savedRecord)}
+              >
+                完成
+              </button>
+            </div>
+          ) : (
+            <div className={styles.actions}>
+              <button type="button" className={styles.cancelBtn} onClick={onClose} disabled={submitting}>
+                取消
+              </button>
+              <button
+                type="submit"
+                className={styles.submitBtn}
+                disabled={submitting || !jobTitle || syncState?.phase === 'syncing'}
+                title={!jobTitle ? '请先选择岗位' : undefined}
+              >
+                {submitting
+                  ? '保存中…'
+                  : syncState?.phase === 'syncing'
+                    ? '同步中…'
+                    : editing
+                      ? '保存修改'
+                      : '保存投递'}
+              </button>
+            </div>
+          )}
+          {autoSync && !syncState ? (
+            <div className={styles.syncHint}>保存后将自动同步到飞书「实习面经看板」（仅站长）。</div>
+          ) : null}
         </form>
       </div>
     </div>

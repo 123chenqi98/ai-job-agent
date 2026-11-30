@@ -98,3 +98,25 @@ export interface FeishuJobsMeta {
   }
   totals: { all: number; target27: number; bachelor: number }
 }
+
+// ---- 投递记录同步到飞书看板（仅站长） ----
+
+export interface BoardSyncPayload {
+  company: string
+  job_title: string
+  job_url?: string
+  note?: string
+  city?: string | null
+  industry?: string | null
+  recruit_type?: string | null
+  company_nature?: string | null
+  target?: string | null
+  degree?: string | null
+}
+
+export interface BoardSyncResult {
+  status: 'created' | 'duplicate'
+  record_id: string
+  /** 看板表无对应选项而被跳过的多选字段名 */
+  skipped_fields: string[]
+}

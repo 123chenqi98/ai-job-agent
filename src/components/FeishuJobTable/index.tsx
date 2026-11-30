@@ -202,6 +202,7 @@ export default function FeishuJobTable({ items, onApplicationSaved }: FeishuJobT
             job_title: activeJob.job_title || '',
             job_url: activeJob.apply_url || '',
           }}
+          jobMeta={activeJob}
           jobOptions={splitJobTitles(activeJob.job_title || '')}
           onClose={() => setActiveJob(null)}
           onSaved={(record) => {

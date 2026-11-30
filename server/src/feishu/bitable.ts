@@ -130,6 +130,20 @@ export async function searchAllRecords(
   return records
 }
 
+// 新建一条记录（需要应用具备多维表格编辑权限，否则飞书返回 91403 Forbidden）
+export async function createRecord(
+  appToken: string,
+  tableId: string,
+  fields: Record<string, unknown>,
+): Promise<BitableRecord> {
+  const data = await feishuRequest<{ record: BitableRecord }>(
+    'POST',
+    `/bitable/v1/apps/${appToken}/tables/${tableId}/records`,
+    { body: { fields } },
+  )
+  return data.record
+}
+
 // blockToken 形如 Bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx_tblxxxxxxxxxxxx，拆出 app_token 与 table_id
 function parseBlockToken(blockToken: string): { appToken: string; tableId: string } | undefined {
   const matched = blockToken.match(/^(.+)_(tbl\w+)$/)

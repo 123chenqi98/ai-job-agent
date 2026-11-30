@@ -3,6 +3,7 @@ import type {
   UserApplicationStats,
   UserApplicationStatus,
 } from '@/types'
+import type { BoardSyncPayload, BoardSyncResult } from '@/types/feishu'
 
 // 用户私有投递记录 API：按 user_id 隔离，仅登录用户可访问自己的数据
 
@@ -69,5 +70,15 @@ export function updateApplication(
 export function deleteApplication(id: string): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>(`/api/applications/${id}`, {
     method: 'DELETE',
+  })
+}
+
+// 站长专用：把投递记录按看板表格式同步写入飞书「实习面经看板」
+// 失败时抛出带 status 的错误（403 = 飞书未授予编辑权限），由调用方提示且不影响本地记录
+export function syncToBoard(payload: BoardSyncPayload): Promise<BoardSyncResult> {
+  return requestJson<BoardSyncResult>('/api/board/sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   })
 }
