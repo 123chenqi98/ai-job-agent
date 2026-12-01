@@ -8,12 +8,16 @@ import {
   type ReactNode,
 } from 'react'
 import { getFeishuBoard, getFeishuJobs, getFeishuJobsMeta } from '@/data/feishuRepository'
+import { getNextOfferJobs, getNextOfferJobsMeta } from '@/data/nextofferRepository'
 import type {
   FeishuBoardResponse,
   FeishuJobItem,
   FeishuJobQuery,
   FeishuJobsMeta,
   FeishuJobsResponse,
+  JobSource,
+  NextOfferJobQuery,
+  NextOfferJobsMeta,
 } from '@/types/feishu'
 
 // 工作台级数据缓存：Provider 挂在常驻 Layout 上，切换侧栏导航时页面卸载但缓存不丢，
@@ -50,6 +54,8 @@ interface JobsStore {
   bootstrapStatus: AsyncStatus
   bootstrapError: string | null
   meta: FeishuJobsMeta | null
+  nextofferMeta: NextOfferJobsMeta | null
+  dataSource: JobSource
   items: FeishuJobItem[]
   total: number
   hasMore: boolean
@@ -65,6 +71,7 @@ interface JobsStore {
   searchJobs: (next: JobFilter) => Promise<void>
   loadMoreJobs: () => Promise<void>
   resetFilters: () => void
+  switchDataSource: (source: JobSource) => Promise<void>
   setKeywordInput: (value: string) => void
   setCityInput: (value: string) => void
 }
@@ -90,6 +97,19 @@ function toQuery(filter: JobFilter, pageToken?: string): FeishuJobQuery {
     bigTech: filter.bigTech || undefined,
     deadlineWithin: filter.deadlineWithin || undefined,
     updatedWithin: filter.updatedWithin || undefined,
+    pageToken,
+  }
+}
+
+// NextOffer 无学历 / 网申截止 / 网申新增维度，只透传它支持的筛选项，其余静默丢弃
+function toNextOfferQuery(filter: JobFilter, pageToken?: string): NextOfferJobQuery {
+  return {
+    keyword: filter.keyword || undefined,
+    target: filter.target || undefined,
+    city: filter.city || undefined,
+    nature: filter.nature || undefined,
+    recruitType: filter.recruitType || undefined,
+    bigTech: filter.bigTech || undefined,
     pageToken,
   }
 }
@@ -120,6 +140,8 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
   const [loadingMore, setLoadingMore] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const [syncedAt, setSyncedAt] = useState<Date | null>(null)
+  const [dataSource, setDataSource] = useState<JobSource>('feishu')
+  const [nextofferMeta, setNextofferMeta] = useState<NextOfferJobsMeta | null>(null)
 
   const listAbortRef = useRef<AbortController | null>(null)
   const bootingRef = useRef(false)
@@ -129,6 +151,7 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
   const filterRef = useRef<JobFilter>(DEFAULT_JOB_FILTER)
   const pageTokenRef = useRef('')
   const hasMoreRef = useRef(false)
+  const dataSourceRef = useRef<JobSource>('feishu')
 
   const applyPage = useCallback((page: FeishuJobsResponse, append: boolean) => {
     setItems((prev) => {
@@ -142,6 +165,17 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
     pageTokenRef.current = page.page_token ?? ''
     hasMoreRef.current = page.has_more
   }, [])
+
+  // 两源响应信封一致，按当前来源路由到对应仓储，分页 / 去重 / abort 逻辑保持共用
+  const fetchJobsPage = useCallback(
+    (filter: JobFilter, pageToken: string | undefined, signal: AbortSignal) => {
+      if (dataSourceRef.current === 'nextoffer') {
+        return getNextOfferJobs(toNextOfferQuery(filter, pageToken), signal)
+      }
+      return getFeishuJobs(toQuery(filter, pageToken), signal)
+    },
+    [],
+  )
 
   const bootstrap = useCallback(async () => {
     if (bootingRef.current) return
@@ -188,13 +222,20 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
       setSearching(true)
       setListError(null)
       try {
-        const page = await getFeishuJobs(toQuery(next), controller.signal)
+        const page = await fetchJobsPage(next, undefined, controller.signal)
         applyPage(page, false)
         filterRef.current = next
         setFilter(next)
-        getFeishuJobsMeta()
-          .then(setMeta)
-          .catch(() => undefined)
+        // 元信息（筛选白名单 / 总量）按当前来源刷新，失败静默，不阻塞列表
+        if (dataSourceRef.current === 'nextoffer') {
+          getNextOfferJobsMeta()
+            .then(setNextofferMeta)
+            .catch(() => undefined)
+        } else {
+          getFeishuJobsMeta()
+            .then(setMeta)
+            .catch(() => undefined)
+        }
       } catch (err) {
         if (isAbortError(err)) return
         setListError(errorMessage(err))
@@ -205,7 +246,7 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [applyPage],
+    [applyPage, fetchJobsPage],
   )
 
   const loadMoreJobs = useCallback(async () => {
@@ -217,10 +258,7 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
     setLoadingMore(true)
     setListError(null)
     try {
-      const page = await getFeishuJobs(
-        toQuery(filterRef.current, pageTokenRef.current),
-        controller.signal,
-      )
+      const page = await fetchJobsPage(filterRef.current, pageTokenRef.current, controller.signal)
       applyPage(page, true)
     } catch (err) {
       if (isAbortError(err)) return
@@ -236,7 +274,7 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
         setLoadingMore(false)
       }
     }
-  }, [applyPage])
+  }, [applyPage, fetchJobsPage])
 
   const resetFilters = useCallback(() => {
     setKeywordInput('')
@@ -244,11 +282,58 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
     void searchJobs(DEFAULT_JOB_FILTER)
   }, [searchJobs])
 
+  // 切换数据来源：中断在途请求、复位筛选与分页、按新来源拉取首页与对应 meta。
+  // 两源共用同一份 items / 分页状态，因此表格与无限滚动无需感知来源差异。
+  const switchDataSource = useCallback(
+    async (source: JobSource) => {
+      if (dataSourceRef.current === source) return
+      listAbortRef.current?.abort()
+      dataSourceRef.current = source
+      setDataSource(source)
+      const controller = new AbortController()
+      listAbortRef.current = controller
+      searchingRef.current = true
+      setSearching(true)
+      setListError(null)
+      filterRef.current = DEFAULT_JOB_FILTER
+      setFilter(DEFAULT_JOB_FILTER)
+      setKeywordInput('')
+      setCityInput('')
+      try {
+        if (source === 'nextoffer') {
+          const [metaRes, page] = await Promise.all([
+            getNextOfferJobsMeta(controller.signal),
+            getNextOfferJobs(toNextOfferQuery(DEFAULT_JOB_FILTER), controller.signal),
+          ])
+          setNextofferMeta(metaRes)
+          applyPage(page, false)
+        } else {
+          const page = await getFeishuJobs(toQuery(DEFAULT_JOB_FILTER), controller.signal)
+          applyPage(page, false)
+          getFeishuJobsMeta(controller.signal)
+            .then(setMeta)
+            .catch(() => undefined)
+        }
+      } catch (err) {
+        if (isAbortError(err)) return
+        setListError(errorMessage(err))
+      } finally {
+        if (listAbortRef.current === controller) {
+          searchingRef.current = false
+          setSearching(false)
+        }
+      }
+    },
+    [applyPage],
+  )
+
   const jobsStore = useMemo<JobsStore>(
     () => ({
       bootstrapStatus,
       bootstrapError,
       meta,
+      nextofferMeta,
+      dataSource,
       items,
       total,
       hasMore,
@@ -264,6 +349,7 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
       searchJobs,
       loadMoreJobs,
       resetFilters,
+      switchDataSource,
       setKeywordInput,
       setCityInput,
     }),
@@ -271,6 +357,8 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
       bootstrapStatus,
       bootstrapError,
       meta,
+      nextofferMeta,
+      dataSource,
       items,
       total,
       hasMore,
@@ -286,6 +374,7 @@ export function WorkbenchDataProvider({ children }: { children: ReactNode }) {
       searchJobs,
       loadMoreJobs,
       resetFilters,
+      switchDataSource,
     ],
   )
 

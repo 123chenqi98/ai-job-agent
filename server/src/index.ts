@@ -34,6 +34,12 @@ import {
   type JobQuery,
   UPDATED_WINDOW_OPTIONS,
 } from './jobs/mapper.js'
+import {
+  getNextOfferMeta,
+  NEXTOFFER_NATURE_GROUPS,
+  queryNextOfferJobs,
+  type NextOfferQuery,
+} from './nextoffer/store.js'
 import { parseResumePdf } from './resume/pdf.js'
 import { extractRuleProfile } from './resume/profile.js'
 import {
@@ -979,6 +985,40 @@ app.get('/api/jobs/meta', async (_req, res) => {
     })
   } catch (error) {
     handleFeishuError(error, res)
+  }
+})
+
+// 只读：NextOffer 校招实习库（本机采集的本地快照）筛选白名单与快照口径
+app.get('/api/jobs/nextoffer/meta', async (_req, res) => {
+  try {
+    res.json(await getNextOfferMeta())
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    res.status(500).json({ error: 'server_error', msg: message })
+  }
+})
+
+// 只读：NextOffer 本地快照 → 与 /api/jobs 完全相同的响应信封，前端可复用同一套分页/表格
+app.get('/api/jobs/nextoffer', async (req, res) => {
+  try {
+    const natureRaw = typeof req.query.nature === 'string' ? req.query.nature : ''
+    const recruitRaw = typeof req.query.recruit_type === 'string' ? req.query.recruit_type : ''
+    const offset = Number.parseInt(
+      typeof req.query.page_token === 'string' ? req.query.page_token : '0',
+      10,
+    )
+    const query: NextOfferQuery = {
+      keyword: typeof req.query.q === 'string' ? req.query.q : undefined,
+      target: typeof req.query.target === 'string' ? req.query.target : undefined,
+      city: typeof req.query.city === 'string' ? req.query.city : undefined,
+      nature: NEXTOFFER_NATURE_GROUPS[natureRaw] ? natureRaw : undefined,
+      recruitType: recruitRaw || undefined,
+      bigTech: req.query.big_tech === '1',
+    }
+    res.json(await queryNextOfferJobs(query, Number.isFinite(offset) ? offset : 0))
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    res.status(500).json({ error: 'server_error', msg: message })
   }
 })
 

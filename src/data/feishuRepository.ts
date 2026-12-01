@@ -7,7 +7,7 @@ import type {
 
 // 飞书只读数据出口：前端统一经本地服务 /api 代理访问，凭证只保存在服务端
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   let res: Response
   try {
     res = await fetch(path, { signal })

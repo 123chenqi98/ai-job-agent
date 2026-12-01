@@ -105,7 +105,12 @@ export default function FeishuJobTable({ items, onApplicationSaved }: FeishuJobT
             return (
               <tr key={item.record_id}>
                 <td>
-                  <div className={styles.company}>{item.company || '—'}</div>
+                  <div className={styles.company}>
+                    {item.source === 'nextoffer' ? (
+                      <span className={styles.sourceBadge}>NextOffer</span>
+                    ) : null}
+                    <span>{item.company || '—'}</span>
+                  </div>
                   {item.industry ? <div className={styles.companySub}>{item.industry}</div> : null}
                 </td>
                 <td>

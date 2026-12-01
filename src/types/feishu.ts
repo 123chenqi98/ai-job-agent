@@ -37,8 +37,12 @@ export interface FeishuBoardResponse {
 }
 
 // 岗位池（27届网申总表）
+// 数据来源：feishu=飞书网申总表（默认），nextoffer=NextOffer 校招实习库本地快照
+export type JobSource = 'feishu' | 'nextoffer'
+
 export interface FeishuJobItem {
   record_id: string
+  source?: JobSource
   company: string
   job_title: string
   city: string | null
@@ -97,6 +101,30 @@ export interface FeishuJobsMeta {
     updated: number[]
   }
   totals: { all: number; target27: number; bachelor: number }
+}
+
+// ---- NextOffer 校招实习库（本地快照，响应信封与飞书岗位接口一致）----
+
+export interface NextOfferJobQuery {
+  keyword?: string
+  target?: string
+  city?: string
+  nature?: string
+  recruitType?: string
+  bigTech?: boolean
+  pageToken?: string
+}
+
+export interface NextOfferJobsMeta {
+  source: string
+  snapshotAt: string | null
+  total: number
+  target27: number
+  filters: {
+    target: string[]
+    recruitType: string[]
+    nature: NatureFilterOption[]
+  }
 }
 
 // ---- 投递记录同步到飞书看板（仅站长） ----

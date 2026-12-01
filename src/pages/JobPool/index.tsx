@@ -45,6 +45,8 @@ export default function JobPool() {
     bootstrapStatus,
     bootstrapError,
     meta,
+    nextofferMeta,
+    dataSource,
     items,
     total,
     hasMore,
@@ -60,9 +62,12 @@ export default function JobPool() {
     searchJobs,
     loadMoreJobs,
     resetFilters,
+    switchDataSource,
     setKeywordInput,
     setCityInput,
   } = useJobsStore()
+
+  const isNextOffer = dataSource === 'nextoffer'
 
   // 仅在本会话首次进入岗位池时拉取；之后切换导航回来直接展示缓存，筛选与列表原样保留
   useEffect(() => {
@@ -128,31 +133,63 @@ export default function JobPool() {
     void searchJobs(next)
   }
 
-  const statCards = meta
+  const statCards = isNextOffer
     ? [
         {
-          key: 'all',
-          label: '在招岗位总数',
-          value: meta.totals.all,
-          hint: '飞书总表全量口径，含校招与日常实习',
+          key: 'nx-total',
+          label: '本地快照岗位',
+          value: nextofferMeta?.total ?? 0,
+          hint: '本地快照收录的 NextOffer 岗位条数（按 publicId 去重）',
           tone: styles.tonePrimary,
         },
         {
-          key: 'target27',
-          label: '27 届岗位',
-          value: meta.totals.target27,
-          hint: '招聘对象为「27届」的岗位，也是当前默认口径',
+          key: 'nx-27',
+          label: '其中 27 届',
+          value: nextofferMeta?.target27 ?? 0,
+          hint: '招聘批次解析为「27届」的岗位，也是当前默认口径',
           tone: styles.toneSuccess,
         },
         {
-          key: 'bachelor',
-          label: '本科起可投',
-          value: meta.totals.bachelor,
-          hint: '学历要求为「本科起」的岗位',
+          key: 'nx-snapshot',
+          label: '快照采集时间',
+          value: nextofferMeta?.snapshotAt
+            ? new Date(nextofferMeta.snapshotAt).toLocaleString('zh-CN', {
+                month: '2-digit',
+                day: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+              })
+            : '—',
+          hint: '由本机已登录浏览器采集，非实时数据',
           tone: styles.toneWarning,
         },
       ]
-    : []
+    : meta
+      ? [
+          {
+            key: 'all',
+            label: '在招岗位总数',
+            value: meta.totals.all,
+            hint: '飞书总表全量口径，含校招与日常实习',
+            tone: styles.tonePrimary,
+          },
+          {
+            key: 'target27',
+            label: '27 届岗位',
+            value: meta.totals.target27,
+            hint: '招聘对象为「27届」的岗位，也是当前默认口径',
+            tone: styles.toneSuccess,
+          },
+          {
+            key: 'bachelor',
+            label: '本科起可投',
+            value: meta.totals.bachelor,
+            hint: '学历要求为「本科起」的岗位',
+            tone: styles.toneWarning,
+          },
+        ]
+      : []
 
   const hasActiveFilter =
     activeFilter.keyword !== DEFAULT_JOB_FILTER.keyword ||
@@ -207,10 +244,17 @@ export default function JobPool() {
       <header className={styles.header}>
         <div>
           <h1 className={styles.title}>岗位池</h1>
-          <p className={styles.subtitle}>
-            只读浏览飞书《{meta?.source ?? '27届实习&校招总表'}
-            》：默认展示 27 届岗位，可按公司岗位、城市、企业性质、招聘类型与名企大厂筛选；点「立即投递」在新标签打开官方网申页。
-          </p>
+          {isNextOffer ? (
+            <p className={styles.subtitle}>
+              当前浏览 NextOffer 校招实习库本地快照（共 {nextofferMeta?.total ?? 0} 条，按收录时间倒序、去重后口径）：默认展示 27
+              届岗位，可按公司岗位、城市、企业性质、届别筛选；该来源暂无学历与网申截止字段，真实投递链接请用「加入投递」跟踪后到 NextOffer 完成。
+            </p>
+          ) : (
+            <p className={styles.subtitle}>
+              只读浏览飞书《{meta?.source ?? '27届实习&校招总表'}
+              》：默认展示 27 届岗位，可按公司岗位、城市、企业性质、招聘类型与名企大厂筛选；点「立即投递」在新标签打开官方网申页。
+            </p>
+          )}
         </div>
         <div className={styles.headerActions}>
           <button
@@ -266,6 +310,29 @@ export default function JobPool() {
 
       <SectionCard>
         <div className={styles.chipPanel}>
+          <div className={styles.chipRow}>
+            <span className={styles.chipLabel}>来源</span>
+            <div className={styles.chips}>
+              <button
+                type="button"
+                className={
+                  dataSource === 'feishu' ? `${styles.chip} ${styles.chipActive}` : styles.chip
+                }
+                onClick={() => void switchDataSource('feishu')}
+              >
+                飞书总表
+              </button>
+              <button
+                type="button"
+                className={
+                  dataSource === 'nextoffer' ? `${styles.chip} ${styles.chipActive}` : styles.chip
+                }
+                onClick={() => void switchDataSource('nextoffer')}
+              >
+                NextOffer
+              </button>
+            </div>
+          </div>
           <div className={styles.chipRow}>
             <span className={styles.chipLabel}>方向</span>
             <div className={styles.chips}>
@@ -340,7 +407,7 @@ export default function JobPool() {
               >
                 全部
               </button>
-              {meta?.filters.nature.map((opt) => (
+              {(isNextOffer ? nextofferMeta?.filters.nature : meta?.filters.nature)?.map((opt) => (
                 <button
                   key={opt.key}
                   type="button"
@@ -356,27 +423,29 @@ export default function JobPool() {
               ))}
             </div>
           </div>
-          <div className={styles.chipRow}>
-            <span className={styles.chipLabel}>名企</span>
-            <div className={styles.chips}>
-              <button
-                type="button"
-                aria-pressed={activeFilter.bigTech}
-                className={
-                  activeFilter.bigTech
-                    ? `${styles.chip} ${styles.chipActive}`
-                    : styles.chip
-                }
-                onClick={() => applyChip({ bigTech: !activeFilter.bigTech })}
-              >
-                {activeFilter.bigTech ? '✓ 名企大厂' : '只看名企大厂'}
-              </button>
-              <span className={styles.bigTechNote}>
-                {meta?.filters.bigTech.note ??
-                  '互联网 / 科技名企口径，按公司名匹配，可随时增删'}
-              </span>
+          {!isNextOffer ? (
+            <div className={styles.chipRow}>
+              <span className={styles.chipLabel}>名企</span>
+              <div className={styles.chips}>
+                <button
+                  type="button"
+                  aria-pressed={activeFilter.bigTech}
+                  className={
+                    activeFilter.bigTech
+                      ? `${styles.chip} ${styles.chipActive}`
+                      : styles.chip
+                  }
+                  onClick={() => applyChip({ bigTech: !activeFilter.bigTech })}
+                >
+                  {activeFilter.bigTech ? '✓ 名企大厂' : '只看名企大厂'}
+                </button>
+                <span className={styles.bigTechNote}>
+                  {meta?.filters.bigTech.note ??
+                    '互联网 / 科技名企口径，按公司名匹配，可随时增删'}
+                </span>
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
         <form
           className={styles.filterRow}
@@ -403,60 +472,69 @@ export default function JobPool() {
             onChange={(e) => searchFromControls({ target: e.target.value })}
           >
             <option value="">全部届别</option>
-            {meta?.filters.target.map((opt) => (
+            {(isNextOffer ? nextofferMeta?.filters.target : meta?.filters.target)?.map((opt) => (
               <option key={opt} value={opt}>
                 {opt}
               </option>
             ))}
           </select>
-          <select
-            className={styles.filterSelect}
-            value={activeFilter.degree}
-            onChange={(e) => searchFromControls({ degree: e.target.value })}
-          >
-            <option value="">全部学历</option>
-            {meta?.filters.degree.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
+          {!isNextOffer ? (
+            <select
+              className={styles.filterSelect}
+              value={activeFilter.degree}
+              onChange={(e) => searchFromControls({ degree: e.target.value })}
+            >
+              <option value="">全部学历</option>
+              {meta?.filters.degree.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          ) : null}
           <select
             className={styles.filterSelect}
             value={activeFilter.recruitType}
             onChange={(e) => searchFromControls({ recruitType: e.target.value })}
           >
             <option value="">全部类型</option>
-            {meta?.filters.recruitType.map((opt) => (
+            {(isNextOffer
+              ? nextofferMeta?.filters.recruitType
+              : meta?.filters.recruitType
+            )?.map((opt) => (
               <option key={opt} value={opt}>
                 {opt}
               </option>
             ))}
           </select>
-          <select
-            className={styles.filterSelect}
-            value={activeFilter.deadlineWithin}
-            onChange={(e) => searchFromControls({ deadlineWithin: Number(e.target.value) })}
-          >
-            <option value={0}>截止时间（全部）</option>
-            {meta?.filters.deadline.map((days) => (
-              <option key={days} value={days}>
-                {days} 天内截止
-              </option>
-            ))}
-          </select>
-          <select
-            className={styles.filterSelect}
-            value={activeFilter.updatedWithin}
-            onChange={(e) => searchFromControls({ updatedWithin: Number(e.target.value) })}
-          >
-            <option value={0}>网申新增（全部）</option>
-            {meta?.filters.updated.map((days) => (
-              <option key={days} value={days}>
-                {days} 天内新增
-              </option>
-            ))}
-          </select>
+          {!isNextOffer ? (
+            <select
+              className={styles.filterSelect}
+              value={activeFilter.deadlineWithin}
+              onChange={(e) => searchFromControls({ deadlineWithin: Number(e.target.value) })}
+            >
+              <option value={0}>截止时间（全部）</option>
+              {meta?.filters.deadline.map((days) => (
+                <option key={days} value={days}>
+                  {days} 天内截止
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {!isNextOffer ? (
+            <select
+              className={styles.filterSelect}
+              value={activeFilter.updatedWithin}
+              onChange={(e) => searchFromControls({ updatedWithin: Number(e.target.value) })}
+            >
+              <option value={0}>网申新增（全部）</option>
+              {meta?.filters.updated.map((days) => (
+                <option key={days} value={days}>
+                  {days} 天内新增
+                </option>
+              ))}
+            </select>
+          ) : null}
           <button type="submit" className={styles.searchButton} disabled={searching}>
             查询
           </button>
@@ -469,11 +547,19 @@ export default function JobPool() {
             重置
           </button>
         </form>
-        <p className={styles.filterHint}>
-          关键词同时匹配「公司名称」与「招聘岗位」；城市按「工作地点」选项包含匹配（一条岗位可选多个城市，如「北京、上海」，选北京时不会漏掉）；届别 / 学历 / 企业性质 / 招聘类型均在飞书服务端按精确选项筛选。「只看名企大厂」「N
-          天内截止」需服务端内存匹配（首次开启稍慢，结果缓存 5
-          分钟），可与其他筛选任意叠加；截止筛选只保留有明确截止日的岗位（不含「招满即止」等无确定日期的记录），结果按截止日升序、最紧急在前；「网申新增」按「网申更新」时间筛选最近有更新（≈近期仍在活跃招聘）的岗位，仅开启新增时按更新时间倒序。切换导航不会清空筛选，仅点「刷新同步」才重新拉取。
-        </p>
+        {isNextOffer ? (
+          <p className={styles.filterHint}>
+            NextOffer 为本地快照数据：关键词同时匹配「企业名称」与「招聘方向」，城市按岗位城市包含匹配，届别 /
+            企业性质 / 招聘类型在本地内存按精确值筛选，每页 20 条、向下滚动自动加载。该来源不含学历与网申截止字段，故不提供对应筛选项；投递链接需到 NextOffer
+            站内获取，这里用「加入投递」记录跟踪，工作台不代填、不自动投递。
+          </p>
+        ) : (
+          <p className={styles.filterHint}>
+            关键词同时匹配「公司名称」与「招聘岗位」；城市按「工作地点」选项包含匹配（一条岗位可选多个城市，如「北京、上海」，选北京时不会漏掉）；届别 / 学历 / 企业性质 / 招聘类型均在飞书服务端按精确选项筛选。「只看名企大厂」「N
+            天内截止」需服务端内存匹配（首次开启稍慢，结果缓存 5
+            分钟），可与其他筛选任意叠加；截止筛选只保留有明确截止日的岗位（不含「招满即止」等无确定日期的记录），结果按截止日升序、最紧急在前；「网申新增」按「网申更新」时间筛选最近有更新（≈近期仍在活跃招聘）的岗位，仅开启新增时按更新时间倒序。切换导航不会清空筛选，仅点「刷新同步」才重新拉取。
+          </p>
+        )}
       </SectionCard>
 
       {listError ? (
@@ -492,7 +578,11 @@ export default function JobPool() {
       {items.length === 0 && !listError ? (
         <StateView
           title="没有符合条件的岗位"
-          description="尝试减少关键词，或放宽届别、学历、城市、企业性质、名企大厂、截止时间与网申新增等筛选条件；岗位数据以飞书总表为准。"
+          description={
+            isNextOffer
+              ? '尝试减少关键词，或放宽届别、城市、企业性质等筛选条件；当前为 NextOffer 本地快照数据。'
+              : '尝试减少关键词，或放宽届别、学历、城市、企业性质、名企大厂、截止时间与网申新增等筛选条件；岗位数据以飞书总表为准。'
+          }
           actions={
             hasActiveFilter ? (
               <button type="button" className={styles.retryButton} onClick={resetFilters}>
@@ -531,11 +621,18 @@ export default function JobPool() {
         </div>
       ) : null}
 
-      <p className={styles.note}>
-        数据来源：飞书多维表格《{meta?.source ?? '27届实习&校招总表'}
-        》，经本地只读服务单向读取，工作台不向飞书写入任何内容；列表按「网申更新」倒序、每页 20
-        条。「立即投递 / 公告」为飞书表中登记的外部链接，将在新标签打开官方页面，工作台不代填表单、不执行自动投递；投递状态与进展请在「投递看板」查看。
-      </p>
+      {isNextOffer ? (
+        <p className={styles.note}>
+          数据来源：NextOffer 校招实习库（nextoffer.net），由本机已登录浏览器采集为本地快照、经本地只读服务提供，工作台不保存其登录凭证、也不向其写入内容；按收录时间倒序、每页 20
+          条。该来源列表不含真实投递网址，「立即投递」置灰，请用「加入投递」记录公司与岗位后到 NextOffer 站内完成申请；投递状态与进展在「投递看板」查看。
+        </p>
+      ) : (
+        <p className={styles.note}>
+          数据来源：飞书多维表格《{meta?.source ?? '27届实习&校招总表'}
+          》，经本地只读服务单向读取，工作台不向飞书写入任何内容；列表按「网申更新」倒序、每页 20
+          条。「立即投递 / 公告」为飞书表中登记的外部链接，将在新标签打开官方页面，工作台不代填表单、不执行自动投递；投递状态与进展请在「投递看板」查看。
+        </p>
+      )}
     </div>
   )
 }
