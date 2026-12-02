@@ -150,6 +150,19 @@ export default function JobPool() {
           tone: styles.toneSuccess,
         },
         {
+          key: 'nx-delivery',
+          label: '可直接投递',
+          value: nextofferMeta?.deliveryResolved ?? 0,
+          hint: nextofferMeta
+            ? `已解析出官方网申 / 邮箱投递地址的岗位（占快照 ${
+                nextofferMeta.total
+                  ? Math.round((nextofferMeta.deliveryResolved / nextofferMeta.total) * 100)
+                  : 0
+              }%），其余岗位「立即投递」暂置灰、可先「加入投递」跟踪`
+            : '已解析出投递地址的岗位数',
+          tone: styles.tonePrimary,
+        },
+        {
           key: 'nx-snapshot',
           label: '快照采集时间',
           value: nextofferMeta?.snapshotAt
@@ -247,7 +260,8 @@ export default function JobPool() {
           {isNextOffer ? (
             <p className={styles.subtitle}>
               当前浏览 NextOffer 校招实习库本地快照（共 {nextofferMeta?.total ?? 0} 条，按收录时间倒序、去重后口径）：默认展示 27
-              届岗位，可按公司岗位、城市、企业性质、届别筛选；该来源暂无学历与网申截止字段，真实投递链接请用「加入投递」跟踪后到 NextOffer 完成。
+              届岗位，可按公司岗位、城市、企业性质、届别筛选；该来源暂无学历与网申截止字段。已解析投递地址的岗位点「立即投递」直达官方网申页或唤起邮箱（共
+              {nextofferMeta?.deliveryResolved ?? 0} 条，持续补齐），其余可先「加入投递」跟踪。
             </p>
           ) : (
             <p className={styles.subtitle}>
@@ -550,8 +564,7 @@ export default function JobPool() {
         {isNextOffer ? (
           <p className={styles.filterHint}>
             NextOffer 为本地快照数据：关键词同时匹配「企业名称」与「招聘方向」，城市按岗位城市包含匹配，届别 /
-            企业性质 / 招聘类型在本地内存按精确值筛选，每页 20 条、向下滚动自动加载。该来源不含学历与网申截止字段，故不提供对应筛选项；投递链接需到 NextOffer
-            站内获取，这里用「加入投递」记录跟踪，工作台不代填、不自动投递。
+            企业性质 / 招聘类型在本地内存按精确值筛选，每页 20 条、向下滚动自动加载。该来源不含学历与网申截止字段，故不提供对应筛选项；投递地址由本机带登录态逐条预解析后并入快照，已解析岗位可点「立即投递」直达官方网申页或唤起邮箱，未解析的暂置灰、用「加入投递」记录跟踪，工作台不代填、不自动投递。
           </p>
         ) : (
           <p className={styles.filterHint}>
@@ -624,7 +637,7 @@ export default function JobPool() {
       {isNextOffer ? (
         <p className={styles.note}>
           数据来源：NextOffer 校招实习库（nextoffer.net），由本机已登录浏览器采集为本地快照、经本地只读服务提供，工作台不保存其登录凭证、也不向其写入内容；按收录时间倒序、每页 20
-          条。该来源列表不含真实投递网址，「立即投递」置灰，请用「加入投递」记录公司与岗位后到 NextOffer 站内完成申请；投递状态与进展在「投递看板」查看。
+          条。投递地址由本机带登录态向 NextOffer 逐条预解析后并入快照：「立即投递」对官方网申外链在新标签打开、对邮箱岗唤起默认邮件客户端，尚未解析或源站无入口的岗位按钮置灰，可先「加入投递」跟踪；工作台不代填表单、不自动投递，投递状态与进展在「投递看板」查看。
         </p>
       ) : (
         <p className={styles.note}>

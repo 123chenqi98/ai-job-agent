@@ -120,6 +120,7 @@ export interface NextOfferJobsMeta {
   snapshotAt: string | null
   total: number
   target27: number
+  deliveryResolved: number
   filters: {
     target: string[]
     recruitType: string[]

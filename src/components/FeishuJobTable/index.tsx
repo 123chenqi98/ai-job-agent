@@ -154,15 +154,22 @@ export default function FeishuJobTable({ items, onApplicationSaved }: FeishuJobT
                 <td>
                   <div className={styles.actions}>
                     {item.apply_url ? (
-                      <a
-                        className={styles.btnApply}
-                        href={item.apply_url}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                      >
-                        立即投递
-                        <ExternalIcon />
-                      </a>
+                      item.apply_url.startsWith('mailto:') ? (
+                        <a className={styles.btnApply} href={item.apply_url}>
+                          邮箱投递
+                          <ExternalIcon />
+                        </a>
+                      ) : (
+                        <a
+                          className={styles.btnApply}
+                          href={item.apply_url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          立即投递
+                          <ExternalIcon />
+                        </a>
+                      )
                     ) : (
                       <span className={`${styles.btnApply} ${styles.btnApplyDisabled}`}>
                         暂无投递链接

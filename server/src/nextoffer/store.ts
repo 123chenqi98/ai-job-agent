@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { isBigTechCompany } from '../jobs/mapper.js'
 import {
   mapNextOfferItem,
+  type NextOfferDeliveryRecord,
   type NextOfferRawItem,
   type SourcedJobItem,
 } from './mapper.js'
@@ -16,6 +17,7 @@ import {
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../')
 const RAW_DIR = path.join(serverDir, 'data', 'nextoffer', 'raw')
 const PAGE_FILE_RE = /^page_\d+\.json$/
+const DELIVERY_FILE = 'delivery.json'
 
 // 与飞书内存分页保持同一页大小，前端无限滚动逻辑无需区分来源
 export const NEXTOFFER_PAGE_SIZE = 20
@@ -47,6 +49,7 @@ export interface NextOfferMeta {
   snapshotAt: string | null
   total: number
   target27: number
+  deliveryResolved: number
   filters: {
     target: string[]
     recruitType: string[]
@@ -58,10 +61,33 @@ interface Snapshot {
   items: SourcedJobItem[]
   snapshotAt: string | null
   total: number
+  deliveryResolved: number
 }
 
 // 以 raw 目录内最新文件 mtime 为缓存键：重新采集覆盖文件后自动失效，无文件 IO 之外的后台任务
 let cache: { mtimeMs: number; snapshot: Snapshot } | null = null
+
+// 读取本机预解析的投递地址映射（publicId → 记录）；文件缺失或损坏时安全降级为空映射
+async function loadDeliveryMap(): Promise<{
+  map: Map<string, NextOfferDeliveryRecord>
+  mtimeMs: number
+}> {
+  const file = path.join(RAW_DIR, DELIVERY_FILE)
+  try {
+    const stat = await fs.stat(file)
+    const parsed = JSON.parse(await fs.readFile(file, 'utf8')) as Record<
+      string,
+      NextOfferDeliveryRecord
+    >
+    const map = new Map<string, NextOfferDeliveryRecord>()
+    for (const [publicId, rec] of Object.entries(parsed)) {
+      if (rec && typeof rec.kind === 'string' && rec.publicId === publicId) map.set(publicId, rec)
+    }
+    return { map, mtimeMs: stat.mtimeMs }
+  } catch {
+    return { map: new Map(), mtimeMs: 0 }
+  }
+}
 
 export async function loadNextOfferSnapshot(): Promise<Snapshot> {
   let files: string[] = []
@@ -70,10 +96,13 @@ export async function loadNextOfferSnapshot(): Promise<Snapshot> {
   } catch {
     files = []
   }
-  if (files.length === 0) return { items: [], snapshotAt: null, total: 0 }
+  if (files.length === 0)
+    return { items: [], snapshotAt: null, total: 0, deliveryResolved: 0 }
 
   const stats = await Promise.all(files.map((name) => fs.stat(path.join(RAW_DIR, name))))
-  const mtimeMs = Math.max(...stats.map((stat) => stat.mtimeMs))
+  const { map: deliveryMap, mtimeMs: deliveryMtime } = await loadDeliveryMap()
+  // delivery.json 的 mtime 一并计入缓存键，投递地址增量补齐后内存快照自动重载
+  const mtimeMs = Math.max(...stats.map((stat) => stat.mtimeMs), deliveryMtime)
   if (cache && cache.mtimeMs === mtimeMs) return cache.snapshot
 
   const items: SourcedJobItem[] = []
@@ -84,7 +113,7 @@ export async function loadNextOfferSnapshot(): Promise<Snapshot> {
       items: NextOfferRawItem[]
     }
     if (!snapshotAt && page.snapshotAt) snapshotAt = page.snapshotAt
-    for (const raw of page.items) items.push(mapNextOfferItem(raw))
+    for (const raw of page.items) items.push(mapNextOfferItem(raw, deliveryMap.get(raw.publicId)))
   }
   // 快照分页本身按收录时间倒序，这里做一次稳定排序兜底（同日保持原顺序）
   items.sort((a, b) => {
@@ -92,7 +121,12 @@ export async function loadNextOfferSnapshot(): Promise<Snapshot> {
     return (a.updated_at ?? '') < (b.updated_at ?? '') ? 1 : -1
   })
 
-  const snapshot: Snapshot = { items, snapshotAt, total: items.length }
+  const snapshot: Snapshot = {
+    items,
+    snapshotAt,
+    total: items.length,
+    deliveryResolved: items.filter((item) => item.apply_url).length,
+  }
   cache = { mtimeMs, snapshot }
   return snapshot
 }
@@ -156,6 +190,7 @@ export async function getNextOfferMeta(): Promise<NextOfferMeta> {
     snapshotAt: snapshot.snapshotAt,
     total: snapshot.total,
     target27: snapshot.items.filter((item) => item.target === '27届').length,
+    deliveryResolved: snapshot.deliveryResolved,
     filters: {
       target: [...targetSet].sort().reverse(),
       recruitType: [...recruitTypeSet],

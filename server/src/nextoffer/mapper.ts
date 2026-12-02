@@ -26,6 +26,28 @@ export interface NextOfferRawItem {
   isArchived: boolean
 }
 
+// 投递地址由本机已登录浏览器调同源 POST /api/jobs/{id}/delivery 按需解析，
+// 结果以 publicId 为键单独存 raw/delivery.json（与列表快照解耦，可增量补齐）。
+// kind: url=官方网申外链；email=邮箱投递（转 mailto）；none=源站无投递入口（409）。
+export type NextOfferDeliveryKind = 'url' | 'email' | 'none' | 'unknown'
+
+export interface NextOfferDeliveryRecord {
+  publicId: string
+  kind: NextOfferDeliveryKind
+  url?: string
+  emails?: string[]
+  hasAnnouncement?: boolean
+  resolvedAt: string
+}
+
+// 把解析结果转成统一行模型里的 apply_url；无可用入口返回 null（前端按钮置灰）
+export function toApplyUrl(delivery: NextOfferDeliveryRecord | undefined): string | null {
+  if (!delivery) return null
+  if (delivery.kind === 'url' && delivery.url) return delivery.url
+  if (delivery.kind === 'email' && delivery.emails?.length) return `mailto:${delivery.emails[0]}`
+  return null
+}
+
 // ISO（UTC）→ 北京日历日 YYYY-MM-DD，与飞书侧 toDateText 口径一致，前端 updated_at 渲染可直接复用
 function beijingDateText(iso: string | null | undefined): string | null {
   if (!iso) return null
@@ -56,7 +78,10 @@ function parseRecruitType(batch: string | null | undefined): string | null {
   return null
 }
 
-export function mapNextOfferItem(raw: NextOfferRawItem): SourcedJobItem {
+export function mapNextOfferItem(
+  raw: NextOfferRawItem,
+  delivery?: NextOfferDeliveryRecord,
+): SourcedJobItem {
   return {
     source: 'nextoffer',
     record_id: `${NEXTOFFER_ID_PREFIX}${raw.publicId}`,
@@ -72,8 +97,8 @@ export function mapNextOfferItem(raw: NextOfferRawItem): SourcedJobItem {
     degree: null,
     updated_at: beijingDateText(raw.recordedAt),
     deadline: null,
-    // 真实投递链接需逐条带登录态 POST 解析，快照采集阶段不预取，置空后按钮置灰、走「加入投递」跟踪
-    apply_url: null,
+    // 投递地址来自按需解析的 delivery.json；未解析或无入口时为 null，按钮走置灰/兜底
+    apply_url: toApplyUrl(delivery),
     announcement_url: null,
     note: raw.recruitmentBatch || null,
   }
